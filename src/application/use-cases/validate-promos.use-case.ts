@@ -1,36 +1,17 @@
-
-import { CartRepository } from
-  '../../domain/repositories/cart.repository';
-
-import { PromoRepository } from
-  '../../domain/repositories/promo.repository';
-
-import { OrderRepository } from
-  '../../domain/repositories/order.repository';
-
-import { CartNotFoundError } from
-  '../../domain/errors/cart.errors';
-
+import { CartRepository } from '../../domain/repositories/cart.repository';
+import { PromoRepository } from '../../domain/repositories/promo.repository';
+import { OrderRepository } from '../../domain/repositories/order.repository';
+import { CartNotFoundError } from '../../domain/errors/cart.errors';
 import {
   PromoNotFoundError,
   InvalidPromoSelectionError,
   InvalidPromoCombinationError,
 } from '../../domain/errors/promo.errors';
-
-import { Promo } from
-  '../../domain/entities/promo.entity';
-
-import { ShippingService } from
-  '../../domain/services/shipping.service';
-
-import { PromoEvaluationService } from
-  '../../domain/services/promo-evaluation.service';
-
-import { PromoValidationReason } from
-  '../../domain/services/promo-validator';
-
-import { ShippingServiceType } from
-  '../../domain/types/shipping-quote';
+import { Promo } from '../../domain/entities/promo.entity';
+import { ShippingService } from '../../domain/services/shipping.service';
+import { PromoEvaluationService } from '../../domain/services/promo-evaluation.service';
+import { PromoValidationReason } from '../../domain/services/promo-validator';
+import { ShippingServiceType } from '../../domain/types/shipping-quote';
 
 export interface ValidatePromosInput {
   cartId: number;
@@ -63,40 +44,25 @@ export class ValidatePromosUseCase {
     private readonly promoRepository: PromoRepository,
     private readonly orderRepository: OrderRepository,
     private readonly shippingService: ShippingService,
-    private readonly promoEvaluationService:
-      PromoEvaluationService,
+    private readonly promoEvaluationService: PromoEvaluationService,
   ) {}
 
   async execute(data: ValidatePromosInput) {
     // 1. Validasi ID.
-    const allIds = [
-      ...data.selectedPromoIds,
-      ...data.promoIdsToValidate,
-    ];
+    const allIds = [...data.selectedPromoIds, ...data.promoIdsToValidate];
 
-    if (
-      allIds.some(
-        (id) =>
-          !Number.isSafeInteger(id) || id <= 0,
-      )
-    ) {
-      throw new InvalidPromoSelectionError(
-        'ID promo tidak valid',
-      );
+    if (allIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+      throw new InvalidPromoSelectionError('ID promo tidak valid');
     }
 
-    if (
-      new Set(data.selectedPromoIds).size !==
-      data.selectedPromoIds.length
-    ) {
+    if (new Set(data.selectedPromoIds).size !== data.selectedPromoIds.length) {
       throw new InvalidPromoSelectionError(
         'Promo yang dipilih tidak boleh duplikat',
       );
     }
 
     if (
-      new Set(data.promoIdsToValidate).size !==
-      data.promoIdsToValidate.length
+      new Set(data.promoIdsToValidate).size !== data.promoIdsToValidate.length
     ) {
       throw new InvalidPromoSelectionError(
         'Daftar promo validasi tidak boleh duplikat',
@@ -104,27 +70,21 @@ export class ValidatePromosUseCase {
     }
 
     // 2. Ambil Cart milik user.
-    const cart = await this.cartRepository.findById(
-      data.cartId,
-    );
+    const cart = await this.cartRepository.findById(data.cartId);
 
     if (!cart || cart.userId !== data.userId) {
       throw new CartNotFoundError();
     }
 
     // 3. Ambil ongkir dari server.
-    const shipping = this.shippingService.quote(
-      data.shippingServiceType,
-    );
+    const shipping = this.shippingService.quote(data.shippingServiceType);
 
     // 4. Ambil semua promo sekaligus.
     const uniqueIds = [...new Set(allIds)];
 
     const allPromos =
       uniqueIds.length > 0
-        ? await this.promoRepository.findByIds(
-            uniqueIds,
-          )
+        ? await this.promoRepository.findByIds(uniqueIds)
         : [];
 
     if (allPromos.length !== uniqueIds.length) {
@@ -132,19 +92,12 @@ export class ValidatePromosUseCase {
     }
 
     const promoMap = new Map<number, Promo>(
-      allPromos.map((promo) => [
-        promo.config.id,
-        promo,
-      ]),
+      allPromos.map((promo) => [promo.config.id, promo]),
     );
 
-    const selectedPromos = data.selectedPromoIds.map(
-      (id) => promoMap.get(id)!,
-    );
+    const selectedPromos = data.selectedPromoIds.map((id) => promoMap.get(id)!);
 
-    const selectedIdSet = new Set(
-      data.selectedPromoIds,
-    );
+    const selectedIdSet = new Set(data.selectedPromoIds);
 
     // Promo yang sudah dipilih tidak perlu diuji
     // lagi sebagai calon promo.
@@ -157,48 +110,39 @@ export class ValidatePromosUseCase {
 
     if (selectedPromos.length > 0) {
       try {
-        const selectedEvaluation =
-          this.promoEvaluationService.evaluate(
-            cart,
-            selectedPromos,
-            data.evaluationDate,
-            shipping.shippingCost,
-          );
+        const selectedEvaluation = this.promoEvaluationService.evaluate(
+          cart,
+          selectedPromos,
+          data.evaluationDate,
+          shipping.shippingCost,
+        );
 
-        const invalidSelected =
-          selectedEvaluation.promos.find(
-            (result) => !result.isEligible,
-          );
+        const invalidSelected = selectedEvaluation.promos.find(
+          (result) => !result.isEligible,
+        );
 
         if (invalidSelected) {
           selectionIssue = {
             promoId: invalidSelected.promoId,
-            ...this.mapValidationReason(
-              invalidSelected.reason,
-            ),
+            ...this.mapValidationReason(invalidSelected.reason),
           };
         } else {
           // Periksa riwayat penggunaan promo.
           for (const promo of selectedPromos) {
-            if (
-              promo.config.voucherType ===
-              'FREE_SHIPPING'
-            ) {
+            if (promo.config.voucherType === 'FREE_SHIPPING') {
               continue;
             }
 
-            const hasUsed =
-              await this.orderRepository.hasUserUsedPromo(
-                data.userId,
-                promo.config.id,
-              );
+            const hasUsed = await this.orderRepository.hasUserUsedPromo(
+              data.userId,
+              promo.config.id,
+            );
 
             if (hasUsed) {
               selectionIssue = {
                 promoId: promo.config.id,
                 reasonCode: 'PROMO_ALREADY_USED',
-                reason:
-                  'Kamu sudah pernah menggunakan promo ini.',
+                reason: 'You have already used this promo.',
               };
 
               break;
@@ -206,11 +150,8 @@ export class ValidatePromosUseCase {
           }
         }
       } catch (error) {
-        if (
-          error instanceof InvalidPromoCombinationError
-        ) {
-          selectionIssue =
-            this.mapCombinationError(error);
+        if (error instanceof InvalidPromoCombinationError) {
+          selectionIssue = this.mapCombinationError(error);
         } else {
           throw error;
         }
@@ -237,34 +178,27 @@ export class ValidatePromosUseCase {
           voucherType: candidate.config.voucherType,
           canSelect: false,
           reasonCode: 'SELECTED_PROMO_INVALID',
-          reason:
-            `Pilihan promo saat ini bermasalah: ${selectionIssue.reason}`,
+          reason: `Pilihan promo saat ini bermasalah: ${selectionIssue.reason}`,
           discountAmount: 0,
         });
 
         continue;
       }
 
-      const combinedPromos = [
-        ...selectedPromos,
-        candidate,
-      ];
+      const combinedPromos = [...selectedPromos, candidate];
 
       try {
         // Evaluasi kombinasi menggunakan service lama.
-        const evaluation =
-          this.promoEvaluationService.evaluate(
-            cart,
-            combinedPromos,
-            data.evaluationDate,
-            shipping.shippingCost,
-          );
+        const evaluation = this.promoEvaluationService.evaluate(
+          cart,
+          combinedPromos,
+          data.evaluationDate,
+          shipping.shippingCost,
+        );
 
-        const candidateResult =
-          evaluation.promos.find(
-            (result) =>
-              result.promoId === promoId,
-          );
+        const candidateResult = evaluation.promos.find(
+          (result) => result.promoId === promoId,
+        );
 
         if (!candidateResult) {
           throw new PromoNotFoundError();
@@ -273,9 +207,7 @@ export class ValidatePromosUseCase {
         // Cek stok, periode, minimum pembelian,
         // dan produk yang memenuhi syarat.
         if (!candidateResult.isEligible) {
-          const issue = this.mapValidationReason(
-            candidateResult.reason,
-          );
+          const issue = this.mapValidationReason(candidateResult.reason);
 
           results.push({
             promoId,
@@ -292,15 +224,11 @@ export class ValidatePromosUseCase {
 
         // Promo DISCOUNT hanya boleh digunakan sekali.
         // FREE_SHIPPING dikecualikan.
-        if (
-          candidate.config.voucherType !==
-          'FREE_SHIPPING'
-        ) {
-          const hasUsed =
-            await this.orderRepository.hasUserUsedPromo(
-              data.userId,
-              promoId,
-            );
+        if (candidate.config.voucherType !== 'FREE_SHIPPING') {
+          const hasUsed = await this.orderRepository.hasUserUsedPromo(
+            data.userId,
+            promoId,
+          );
 
           if (hasUsed) {
             results.push({
@@ -309,8 +237,7 @@ export class ValidatePromosUseCase {
               voucherType: candidate.config.voucherType,
               canSelect: false,
               reasonCode: 'PROMO_ALREADY_USED',
-              reason:
-                'Kamu sudah pernah menggunakan promo ini.',
+              reason: 'You have already used this promo.',
               discountAmount: 0,
             });
 
@@ -329,9 +256,7 @@ export class ValidatePromosUseCase {
           discountAmount: candidateResult.discount,
         });
       } catch (error) {
-        if (
-          error instanceof InvalidPromoCombinationError
-        ) {
+        if (error instanceof InvalidPromoCombinationError) {
           const issue = this.mapCombinationError(error);
 
           results.push({
@@ -366,48 +291,43 @@ export class ValidatePromosUseCase {
       case 'OUT_OF_STOCK':
         return {
           reasonCode: 'OUT_OF_STOCK',
-          reason: 'Stok promo sudah habis.',
+          reason: 'This promo is out of stock.',
         };
 
       case 'NOT_ACTIVE':
         return {
           reasonCode: 'NOT_ACTIVE',
-          reason: 'Promo belum aktif atau sudah kedaluwarsa.',
+          reason: 'This promo is not active yet or has expired.',
         };
 
       case 'NO_ELIGIBLE_PRODUCTS':
         return {
           reasonCode: 'NO_ELIGIBLE_PRODUCTS',
-          reason:
-            'Tidak ada produk di keranjang yang memenuhi promo ini.',
+          reason: 'There are no eligible products in the cart for this promo.',
         };
 
       case 'MINIMUM_PURCHASE_NOT_MET':
         return {
           reasonCode: 'MINIMUM_PURCHASE_NOT_MET',
-          reason:
-            'Minimum pembelian untuk promo ini belum terpenuhi.',
+          reason: 'Minimum purchase for this promo not met.',
         };
 
       default:
         return {
           reasonCode: 'PROMO_NOT_ELIGIBLE',
-          reason: 'Promo tidak memenuhi persyaratan.',
+          reason: 'This promo is not eligible for the current selection.',
         };
     }
   }
 
-  private mapCombinationError(
-    error: InvalidPromoCombinationError,
-  ): PromoIssue {
+  private mapCombinationError(error: InvalidPromoCombinationError): PromoIssue {
     const message = error.message.toLowerCase();
 
     if (message.includes('gratis ongkir')) {
       return {
         promoId: null,
         reasonCode: 'FREE_SHIPPING_CONFLICT',
-        reason:
-          'Kamu sudah memilih promo gratis ongkir lainnya.',
+        reason: 'You have already selected another free shipping promo.',
       };
     }
 
@@ -415,8 +335,7 @@ export class ValidatePromosUseCase {
       return {
         promoId: null,
         reasonCode: 'PLATFORM_PROMO_CONFLICT',
-        reason:
-          'Promo PLATFORM tidak dapat digabung dengan promo PLATFORM lainnya.',
+        reason: 'PLATFORM promo cannot be combined with other PLATFORM promos.',
       };
     }
 
@@ -424,8 +343,7 @@ export class ValidatePromosUseCase {
       return {
         promoId: null,
         reasonCode: 'SAME_SELLER_PROMO_CONFLICT',
-        reason:
-          'Kamu sudah memilih promo dari seller yang sama.',
+        reason: 'You have already selected a promo from the same seller.',
       };
     }
 
@@ -434,15 +352,14 @@ export class ValidatePromosUseCase {
         promoId: null,
         reasonCode: 'NON_STACKABLE_PROMO',
         reason:
-          'Promo yang dipilih tidak mengizinkan kombinasi dengan promo ini.',
+          'The selected promo does not allow combination with this promo.',
       };
     }
 
     return {
       promoId: null,
       reasonCode: 'INVALID_PROMO_COMBINATION',
-      reason:
-        'Kombinasi promo yang dipilih tidak diperbolehkan.',
+      reason: 'The selected promo combination is not allowed.',
     };
   }
 }
